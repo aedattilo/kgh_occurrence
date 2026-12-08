@@ -1,13 +1,13 @@
 """Fit robovetter completeness among recovered on-target injected planets.
    Based on a fully fitting of injected data as in Bryson et al. 2021.
    See https://github.com/stevepur/DR25-occurrence-public for full notebooks."""
-from build_catalogs import ROOT
+from project_paths import DATA
 from catalog_calibration import calibration_cli, estimate, read_events
 
 
 def fit_vetting(stars, cuts, steps, seed):
     injections = read_events("inj1")
-    recovered = (ROOT / "data/DR25-Injected-Recovered-OnTarget-Planet-TCEs-1-1-Prat.txt").read_text().split()
+    recovered = (DATA / "DR25-Injected-Recovered-OnTarget-Planet-TCEs-1-1-Prat.txt").read_text().split()
     events = injections[injections.TCE_ID.isin(recovered)]
     passed = (events.Disp == "PC") & (events.Score >= 0)
     initial = [1.01211435, .14979708, 5.4723763, 13.37211524, 5., 0., .98427409]

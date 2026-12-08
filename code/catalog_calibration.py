@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 from astropy.io import ascii, fits
 
-from build_catalogs import ROOT, TEMPERATURE_BOUNDS
+from build_catalogs import TEMPERATURE_BOUNDS
+from project_paths import DATA, STELLAR_CATALOGS
 from dr25Models import evaluateModel
 
 FIELDS = {"effectiveness": "fpEffectiveness", "observed-fp": "obsFpRate"}
@@ -16,16 +17,16 @@ FIELDS = {"effectiveness": "fpEffectiveness", "observed-fp": "obsFpRate"}
 
 def archived_fit(stage, sample):
     if stage == "vetting":
-        return json.loads((ROOT / "data/catalog_vetting_fits.json").read_text())[sample]
-    return json.loads((ROOT / "data/catalog_reliability_fits.json").read_text())[sample][FIELDS[stage]]
+        return json.loads((DATA / "catalog_vetting_fits.json").read_text())[sample]
+    return json.loads((DATA / "catalog_reliability_fits.json").read_text())[sample][FIELDS[stage]]
 
 
 def read_events(run):
-    return ascii.read(ROOT / f"data/kplr_dr25_{run}_tces.txt", format="ipac").to_pandas()
+    return ascii.read(DATA / f"kplr_dr25_{run}_tces.txt", format="ipac").to_pandas()
 
 
 def drop_events(events, run):
-    dropped = ascii.read(ROOT / f"data/kplr_droplist_{run}.txt")
+    dropped = ascii.read(DATA / f"kplr_droplist_{run}.txt")
     return events[~events.TCE_ID.isin(dropped["TCE_ID"])]
 
 
@@ -130,7 +131,7 @@ def run_calibration(stage, compute, stars, sample, output, cuts, archived, steps
     record = dict(sample=sample, stage=stage, stellar_ids_sha256=membership(stars))
     if archived:
         # The published medians apply to the original stellar selection.
-        if membership(stars) != membership(read_stars(ROOT / "stellarCatalogs", sample)):
+        if membership(stars) != membership(read_stars(STELLAR_CATALOGS, sample)):
             raise ValueError(f"Archived {sample} fit requires the published stellar sample")
         record.update(fit=archived_fit(stage, sample), source="archived", cuts={})
     else:
@@ -146,7 +147,7 @@ def run_calibration(stage, compute, stars, sample, output, cuts, archived, steps
 
 def add_stage_options(parser):
     parser.add_argument("--sample", choices=TEMPERATURE_BOUNDS, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True,
+    parser.add_argument("--output-dir", type=Path, default=Path("outputs/catalogs"),
                         help="Directory containing the selected stellar catalog")
     for key in ("period-min", "period-max", "radius-min", "radius-max"):
         parser.add_argument("--" + key, type=float)

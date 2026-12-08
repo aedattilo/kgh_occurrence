@@ -6,7 +6,8 @@ import pandas as pd
 from astropy.io import ascii
 
 
-ROOT = Path(__file__).resolve().parent
+from project_paths import DATA, STELLAR_CATALOGS
+
 TEMPERATURE_BOUNDS = {"F": (6000, 7300),
                       "G": (5300, 6000),
                       "K": (3900, 5300),
@@ -57,7 +58,7 @@ def build_stars(raw_dir):
         names["e_" + original] = field + "_err2"
     stars = stars.merge(berger.rename(columns=names), left_on="kepid", right_on="KIC",
                         validate="one_to_one")
-    noisy = pd.read_csv(ROOT / "data/DR25_DEModel_NoisyTargetList.txt", header=9)
+    noisy = pd.read_csv(DATA / "DR25_DEModel_NoisyTargetList.txt", header=9)
     keep = (stars.RUWE.le(1.2) & stars.Bin.isin([0, 2]) & stars.GOF.ge(0.99)
             & stars.Evol.eq(0) & ~stars.kepid.isin(noisy["# 1- Kepler ID"])
             & stars[[f"limbdark_coeff{i}" for i in range(1, 5)]].notna().all(axis=1)
@@ -73,8 +74,8 @@ def select_sample(stars, sample):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("raw_dir", type=Path)
-    parser.add_argument("output_dir", type=Path)
+    parser.add_argument("raw_dir", type=Path, nargs="?", default=STELLAR_CATALOGS)
+    parser.add_argument("output_dir", type=Path, nargs="?", default=Path("outputs/catalogs"))
     parser.add_argument("--sample", nargs="+", choices=TEMPERATURE_BOUNDS, default=list(TEMPERATURE_BOUNDS))
     args = parser.parse_args()
     parent = build_stars(args.raw_dir)
