@@ -1,0 +1,20 @@
+{
+  "raw_dir": "stellarCatalogs",
+  "output_dir": "outputs/catalogs",
+  "samples": [
+    "F",
+    "G",
+    "K",
+    "FGK"
+  ],
+  "period_min": null,
+  "period_max": null,
+  "radius_min": null,
+  "radius_max": null,
+  "cube": {
+    "F": "completenessContours/out0819_F_slog_insol__.fits.gz",
+    "G": "completenessContours/out0819_G_slog_insol__.fits.gz",
+    "FGK": "completenessContours/out0819_FGK_slog_insol__.fits.gz",
+    "K": "completenessContours/out0913_K_insol.fitz.gz"
+  }
+}
