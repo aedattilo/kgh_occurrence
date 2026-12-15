@@ -1,5 +1,6 @@
-import os
 import argparse
+from hashlib import sha256
+from pathlib import Path
 import numpy as np
 import pandas as pd
 from astropy.io import fits
@@ -30,133 +31,97 @@ def read_stellar_table(filename):
     return stellar_dict, kic.kepid, kic
 
 def nas_multi_grid_dr25(worker_id, n_workers, min_period, max_period,
-                         n_period, min_rp, max_rp, n_rp,
-                         stellar_database,
-                        planet_metric_path, ve_data_file,
-                        ve_model_name, output_prefix, extrap_value=None):
+                        n_period, min_rp, max_rp, n_rp, stellar_database,
+                        planet_metric_path, ve_data_file, ve_model_name,
+                        output_prefix, extrap_value=None, *, min_flux=0.1, max_flux=1000.):
+    if not 0 <= worker_id < n_workers:
+        raise ValueError("Worker ID must be between 0 and n_workers - 1")
+    if not 0 < min_flux < max_flux < np.inf:
+        raise ValueError("Insolation bounds must be positive, finite and increasing")
 
-    print("worker id " + str(worker_id))
-    # Define the grids and data parameters
-    period_want = np.linspace(min_period, max_period, n_period)
-    rp_want = np.linspace(min_rp, max_rp, n_rp)
-    # Load the stellar data
-    stellar_database_filename = stellar_database
-    stellar_dict, kiclist, kic = read_stellar_table(stellar_database_filename)
-    print("stellar_dict length: " + str(len(stellar_dict)))
-    # kiclist = [cur.id for cur in stellar_dict.values()]
-    print("kiclist length: " + str(len(kiclist)))
+    period_days = np.linspace(min_period, max_period, n_period)
+    radius_earth = np.linspace(min_rp, max_rp, n_rp)
+    stars_by_id, kiclist, stars = read_stellar_table(stellar_database)
+    worker_targets = np.sort(kiclist)[worker_id::n_workers]
 
-    # Ensure kic list is sorted
-    kiclist = np.sort(kiclist)
-    print("sorted kiclist length: " + str(len(kiclist)))
+    n_teff_bins = 10
+    teff_min, teff_max = stars.teff.min(), stars.teff.max()
+    teff_counts = np.zeros(n_teff_bins, dtype=int)
+    teff_sums = np.zeros(n_teff_bins)
+    # Period–radius detection and total, then insolation–radius total and Teff planes.
+    summed_completeness = np.zeros((3 + n_teff_bins, n_rp, n_period))
+    contributed = []
+    skipped = []
+    detection_model = None
+    metrics = Path(planet_metric_path)
 
-    # we're going to have nTeffBins Teff bins
-    minFlux = 0.1
-    maxFlux = 1000.
-    nTeffBins = 10 # should be 10
-    TeffMin = np.min(kic.teff)
-    TeffMax = np.max(kic.teff)
-    dTeff = (TeffMax - TeffMin)/nTeffBins
-    nStarsTeff = np.zeros(nTeffBins)
-    meanTeff = np.zeros(nTeffBins)
+    for target in worker_targets:
+        stem = f"kplr{target:09d}_dr25"
+        missing = [kind for kind in ("window", "onesigdepth")
+                   if not (metrics / f"{stem}_{kind}.fits").is_file()]
+        if missing:
+            skipped.append((target, "missing " + ", ".join(missing)))
+            continue
 
-    period_want2d, rp_want2d = np.meshgrid(period_want, rp_want)
-    shape2d = period_want2d.shape
-    # 2 bins for period-radius
-    # 1 bin for normal insol
-    # nTeffBins bins for insol Teff dependence
-    shape3d = (3+nTeffBins,) + shape2d
-    # Create zero arrays that we will fill
-    cumulative_array = np.zeros(shape3d, dtype=np.float64)
-    usekiclist = np.array([], dtype=np.int32)
-    doneOnce = False
-    for i in range(len(kiclist)):
-        if (i%1000 == 0):
-            print(str(np.round(100.*np.double(i)/len(kiclist), 2)) + "%")
-        if np.mod(i, n_workers) == worker_id :
-            curid = kiclist[i]
-            windowfunc_filename = os.path.join(planet_metric_path,'kplr' + \
-                                  '{:09d}'.format(curid) + \
-                                  '_dr25_window.fits')
-            if not os.path.isfile(windowfunc_filename):
-                print("worker " + str(worker_id) + " skipping " + windowfunc_filename)
-                continue
-            usekiclist = np.append(usekiclist, curid)
-            curdict = stellar_dict[curid]
-            curdict.period_want = period_want
-            curdict.rp_want = rp_want
-            curdict.ecc = 0.0
-            curdict.planet_detection_metric_path = planet_metric_path
-            curdict.ve_fit_filename = ve_data_file
-            curdict.ve_model_name = ve_model_name
-            curdict.extrap_value = extrap_value
-            curdict.minFlux = minFlux
-            curdict.maxFlux = maxFlux
-            if not doneOnce:
-                DEMod = None
-            probdet, probtot, DEMod, probtot_insol = kp.kepler_single_comp_dr25(curdict, DEMod=DEMod)
-            doneOnce = True
+        star = stars_by_id[target]
+        star.period_want = period_days
+        star.rp_want = radius_earth
+        star.ecc = 0.0
+        star.planet_detection_metric_path = planet_metric_path
+        star.ve_fit_filename = ve_data_file
+        star.ve_model_name = ve_model_name
+        star.extrap_value = extrap_value
+        star.minFlux = min_flux
+        star.maxFlux = max_flux
 
-            if np.logical_not(np.all(np.isfinite(probdet))):
-                print ("non finite probdet detected.  skipping.")
-                print (curid)
-                continue
-            if np.logical_not(np.all(np.isfinite(probtot))):
-                print ("non finite probtot detected.  skipping.")
-                print (curid)
-                continue
-            if np.logical_not(np.all(np.isfinite(probtot_insol))):
-                print ("non finite probtot_insol detected.  skipping.")
-                print (curid)
-                continue
-            cumulative_array[0] = cumulative_array[0] + probdet
-            cumulative_array[1] = cumulative_array[1] + probtot
-            cumulative_array[2] = cumulative_array[2] + probtot_insol
-            teffBin = int(nTeffBins*(curdict.teff - TeffMin)/(TeffMax - TeffMin))
-            if teffBin >= nTeffBins:
-                teffBin = nTeffBins - 1
-            cumulative_array[3 + teffBin] = cumulative_array[3 + teffBin] + probtot_insol
-            nStarsTeff[teffBin] = nStarsTeff[teffBin] + 1
-            meanTeff[teffBin] = meanTeff[teffBin] + curdict.teff
-    # check that the final cumulative_array is clean
-    if np.logical_not(np.all(np.isfinite(cumulative_array))):
-        print ("Non finite cumulative_array Found!")
-        print (worker_id)
-    output_filename = f"{output_prefix}__{worker_id:04d}.fits.gz"
-    # Package data into fits file
-    # Add cumulative_array to primary fits image data
-    hdu = fits.PrimaryHDU(cumulative_array)
-    hdulist = fits.HDUList([hdu])
-    # Add parameters to primary header
-    prihdr = hdulist[0].header
-    prihdr.set('MINPER',min_period)
-    prihdr.set('MAXPER',max_period)
-    prihdr.set('NPER',n_period)
-    prihdr.set('MINRP',min_rp)
-    prihdr.set('MAXRP',max_rp)
-    prihdr.set('NRP',n_rp)
-    prihdr.set('MINFLX',minFlux)
-    prihdr.set('MAXFLX',maxFlux)
-    prihdr.set('MAXTEFF',TeffMax)
-    prihdr.set('MINTEFF',TeffMin)
-    prihdr.set('NTEFF',nTeffBins)
-    for i in range(nTeffBins):
-        prihdr.set('NSTEFF' + str(i),nStarsTeff[i])
-    for i in range(nTeffBins):
-        prihdr.set('MEANT' + str(i),meanTeff[i]/nStarsTeff[i])
-    prihdr.set('STELDATA',stellar_database_filename)
-    prihdr.set('DEFILE',ve_data_file)
-    prihdr.set('DEMODEL',ve_model_name)
-    # Now add the kics used in this chunk of the data
-    newcol = fits.Column(name='kiclist', format='J', array=usekiclist)
-    cols = fits.ColDefs([newcol])
-    #    tbhdu = fits.new_table(cols)
-    tbhdu = fits.BinTableHDU.from_columns(cols)
-    hdulist.append(tbhdu)
-    hdulist.writeto(output_filename, overwrite=False)
-    hdulist.close()
+        probdet, probtot, detection_model, probtot_insol = kp.kepler_single_comp_dr25(
+            star, DEMod=detection_model)
+        if not all(np.isfinite(plane).all() for plane in (probdet, probtot, probtot_insol)):
+            skipped.append((target, "nonfinite completeness"))
+            continue
 
+        summed_completeness[0] += probdet
+        summed_completeness[1] += probtot
+        summed_completeness[2] += probtot_insol
+        # Preserve the historical uniform Teff bins and include the hottest star.
+        teff_bin = 0
+        if teff_max > teff_min:
+            position = n_teff_bins * (star.teff - teff_min) / (teff_max - teff_min)
+            teff_bin = min(int(position), n_teff_bins - 1)
+        summed_completeness[3 + teff_bin] += probtot_insol
+        teff_counts[teff_bin] += 1
+        teff_sums[teff_bin] += star.teff
+        contributed.append(target)
+
+    cube = fits.PrimaryHDU(summed_completeness)
+    header = cube.header
+    header.update(dict(MINPER=min_period, MAXPER=max_period, NPER=n_period,
+                       MINRP=min_rp, MAXRP=max_rp, NRP=n_rp,
+                       MINFLX=min_flux, MAXFLX=max_flux,
+                       MINTEFF=teff_min, MAXTEFF=teff_max, NTEFF=n_teff_bins,
+                       STELDATA=str(stellar_database), DEFILE=str(ve_data_file), DEMODEL=ve_model_name,
+                       WORKERID=worker_id, NWORKERS=n_workers, EXTRAP=extrap_value,
+                       STARHASH=sha256(Path(stellar_database).read_bytes()).hexdigest()))
+    if ve_data_file != "none":
+        header["VETHASH"] = sha256(Path(ve_data_file).read_bytes()).hexdigest()
+    else:
+        header["VETHASH"] = "none"
+    for i, count in enumerate(teff_counts):
+        header[f"NSTEFF{i}"] = int(count)
+        header[f"MEANT{i}"] = teff_sums[i] / count if count else None
+
+    targets = fits.BinTableHDU.from_columns([
+        fits.Column(name="kiclist", format="J", array=contributed)
+    ], name="TARGETS")
+    rejected = fits.BinTableHDU.from_columns([
+        fits.Column(name="kiclist", format="J", array=[target for target, _ in skipped]),
+        fits.Column(name="reason", format="40A", array=[reason for _, reason in skipped])
+    ], name="SKIPPED")
+    output = f"{output_prefix}__{worker_id:04d}.fits.gz"
+    fits.HDUList([cube, targets, rejected]).writeto(output, overwrite=False)
+    print(f"Wrote {output}: {len(contributed)} contributing, {len(skipped)} skipped")
     return 1
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -188,6 +153,8 @@ if __name__ == "__main__":
                         help="Prefix for output files")
     parser.add_argument("extrap_value", type=float, nargs='?', default=None,
                         help="extrapolation value for insolation computation")
+    parser.add_argument("--min-flux", type=float, default=0.1, help="Minimum insolation in Earth units")
+    parser.add_argument("--max-flux", type=float, default=1000., help="Maximum insolation in Earth units")
     args = parser.parse_args()
     outputresult = nas_multi_grid_dr25(args.worker_id, args.n_workers,
                                         args.min_period, args.max_period, args.n_period,
@@ -197,4 +164,4 @@ if __name__ == "__main__":
                                         args.ve_data_file,
                                         args.ve_model_name,
                                         args.output_prefix,
-                                        args.extrap_value)
+                                        args.extrap_value, min_flux=args.min_flux, max_flux=args.max_flux)

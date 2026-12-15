@@ -188,5 +188,6 @@ def inspect_cube(path, stars, cuts):
         if requested is not None and (requested < limit if key.endswith("min") else requested > limit):
             raise ValueError(f"{key}={requested} outside cube range {limits}")
     return dict(path=str(path), cube_limits=limits, targets=len(ids),
+                duplicate_ids=int(len(ids) - len(np.unique(ids))),
                 stellar_only=int((~stars.kepid.isin(ids)).sum()),
                 cube_only=len(np.setdiff1d(ids, stars.kepid)))

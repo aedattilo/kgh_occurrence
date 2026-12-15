@@ -1,0 +1,112 @@
+{
+  "name": "paper-radius-valley",
+  "samples": [
+    "FGK"
+  ],
+  "raw_dir": "../stellarCatalogs",
+  "catalog": "../koiCatalogs/dr25_{sample}_PCs_B20_ruwe.csv",
+  "cube": {
+    "F": "../completenessContours/out0819_F_slog_insol__.fits.gz",
+    "G": "../completenessContours/out0819_G_slog_insol__.fits.gz",
+    "FGK": "../completenessContours/out0819_FGK_slog_insol__.fits.gz",
+    "K": "../completenessContours/out0913_K_insol.fitz.gz"
+  },
+  "archive": "../kde/out0827_{sample}_sboot_1000__avg.npy",
+  "run_dir": "../runs",
+  "candidate": {
+    "period": [
+      1,
+      500
+    ],
+    "radius": [
+      0.4,
+      22
+    ]
+  },
+  "grid": {
+    "period": [
+      1,
+      500
+    ],
+    "radius": [
+      0.4,
+      22
+    ],
+    "shape": [
+      1000,
+      1000
+    ]
+  },
+  "bins": {
+    "period": [
+      1,
+      100,
+      500
+    ],
+    "radius": [
+      1,
+      1.1,
+      1.21,
+      1.35,
+      1.49,
+      1.64,
+      1.81,
+      2,
+      2.21,
+      2.44,
+      2.69,
+      2.97,
+      3.28,
+      3.62,
+      4
+    ]
+  },
+  "bootstrap": {
+    "seed": 25,
+    "draws": 1000,
+    "bandwidth": [
+      0.1,
+      0.05
+    ],
+    "mode": "corrected"
+  },
+  "workers": 8,
+  "cube_grid": {
+    "insolation": {
+      "F": [0.1, 1000],
+      "G": [0.1, 1000],
+      "FGK": [0.1, 1000],
+      "K": [0.5, 10000]
+    },
+    "period": [
+      1,
+      500
+    ],
+    "radius": [
+      0.1,
+      22
+    ],
+    "shape": [
+      2000,
+      2000
+    ]
+  },
+  "paper_inputs_sha256": {
+    "F": {
+      "cube": "5d64e772865ace515297c8b933eb84206d608abeea20b707930f08bca5766dd5",
+      "archive": "512bb1a3c3e89f5494820fd0bc6aac31b745f8593d39ded37bacc168aee4210b"
+    },
+    "G": {
+      "cube": "3ac98e16dfc7825965cee99be84e72aa0ac6bf0e5bb71b7453ee301a8186853a",
+      "archive": "8f102c3a1a6da589410a27772172392837efbd10333531c96cae1b356ce94c18"
+    },
+    "FGK": {
+      "cube": "c277b3bcd109bc0e86e305970771b2eb4b47a7310f01294aa27c4ea9c0643627",
+      "archive": "808e624805226baa7624a4ef0703e734ac42b9f02746fd1f7aa9ea0db73acd52"
+    },
+    "K": {
+      "cube": "f3bc0e020feec59ab837e26a900a29090edf51e2152802532bb5be678c14c8c4",
+      "archive": "46035ed9665c4aba7e1dbbb49872b7c793663e5b32ddbbc5fa7fa5f720ccc4d8"
+    }
+  }
+}
