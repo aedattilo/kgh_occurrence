@@ -1,0 +1,13 @@
+# Scientific inputs distributed separately in the Zenodo layout
+/data/
+/stellarCatalogs/
+/koiCatalogs/
+/stellar_types/
+/kde/
+/completenessContours/*.fits*
+/completenessContours/*.fitz*
+/completenessContours/detectEffData*
+/outputs/
+/runs/
+__pycache__/
+.DS_Store
