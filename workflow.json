@@ -14,7 +14,7 @@
   "cube": {
     "F": "completenessContours/out0819_F_insol.fits.gz",
     "G": "completenessContours/out0819_G_insol.fits.gz",
-    "K": "completenessContours/out0913_K_insol.fitz.gz",
+    "K": "completenessContours/out0913_K_insol.fits.gz",
     "FGK": "completenessContours/out0819_FGK_insol.fits.gz"
   }
 }
