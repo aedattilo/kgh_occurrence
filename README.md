@@ -1,7 +1,7 @@
 # kgh_occurrence
 
 This repository contains the code for Dattilo, Batalha, & Bryson (2023), [A Unified Treatment of Kepler Occurrence to Trace Planet Evolution. I. Methodology](https://doi.org/10.3847/1538-3881/acebc8).
-The paper's supplementary data are archived on [Zenodo](https://doi.org/10.5281/zenodo.8206797).
+The paper's supplementary data are archived on [Zenodo](https://doi.org/10.5281/zenodo.25249408).
 
 ## Recreate the plots with archived occurrence products
 
@@ -21,7 +21,7 @@ and file extensions shown below.
 | `completenessContours/` | `out0819_F_insol.fits.gz`, `out0819_G_insol.fits.gz`, `out0819_FGK_insol.fits.gz`, and `out0913_K_insol.fits.gz` |
 | `koiCatalogs/` | `dr25_FGK_PCs_B20_ruwe.csv` for Figure 4 |
 
-The [Zenodo release](https://zenodo.org/records/8206797) supplies the KDEs and candidate catalogs.
+The [Zenodo release](https://zenodo.org/records/25249408) supplies the KDEs, completeness cubes, and candidate catalogs.
 
 To make the same plots from the command line, return to the checkout root and run
 
@@ -55,6 +55,6 @@ If you use this code, please cite the paper. If you use the archived data, pleas
 - Dattilo, A., Batalha, N. M., & Bryson, S. (2023). *A Unified Treatment of Kepler
   Occurrence to Trace Planet Evolution. I. Methodology*. The Astronomical
   Journal, 166(3), 122. [Paper DOI](https://doi.org/10.3847/1538-3881/acebc8)
-- Dattilo, A. (2023). *A Unified Treatment of Kepler Occurrence to Trace Planet
-  Evolution: Supplemental Data* (Version 1). Zenodo.
-  [Dataset DOI](https://doi.org/10.5281/zenodo.8206797)
+- Dattilo, A. (2026). *A Unified Treatment of Kepler Occurrence to Trace Planet
+  Evolution: Supplemental Data*. Zenodo.
+  [Dataset DOI](https://doi.org/10.5281/zenodo.25249408)
