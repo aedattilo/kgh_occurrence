@@ -19,6 +19,17 @@ from planet_kde import make_planet_kde
 from radius_occurrence import axes, bin_occurrence, completeness, radius_figure, read_summary
 
 
+WORKFLOWS = {
+    "handoff": ("catalogs", "handoff"),
+    "kde": ("read stars", "kde"),
+    "occurrence": ("read stars", "check cube", "occurrence", "figure"),
+    "figure": ("figure",),
+    "replay": ("read stars", "check cube", "kde", "occurrence", "figure"),
+    "benchmark": ("occurrence", "figure"),
+    "all": ("catalogs", "handoff", "read stars", "check cube", "kde", "occurrence", "figure"),
+}
+
+
 def digest(path):
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -74,129 +85,148 @@ def check_cube(cube, stars, grid):
     return report
 
 
-def run_one(stage, cfg, base, sample, options):
-    from matplotlib import pyplot as plt
+def resolve_path(name, config, config_dir, sample, options):
+    """CLI paths are relative to the working directory, config paths to the config."""
+    override = getattr(options, name)
+    if override:
+        return Path(override.format(sample=sample)).resolve()
+    value = config[name]
+    if isinstance(value, dict):
+        value = value[sample]
+    return (config_dir / value.format(sample=sample)).resolve()
+
+
+def build_catalogs(command, out, sample, settings, stellar_catalog=None):
     from run_workflow import main as catalog_main
 
-    def path(key):
-        override = getattr(options, key)
-        if override:
-            return Path(override.format(sample=sample)).resolve()
-        value = cfg[key]
-        if isinstance(value, dict):
-            value = value[sample]
-        return (base / value.format(sample=sample)).resolve()
+    steps = ["vetting"]
+    if stellar_catalog:
+        copyfile(stellar_catalog, out / f"dr25_stellar_supp_gaia_clean_B20_ruwe_{sample}.txt")
+    else:
+        steps.insert(0, "stars")
+    if command == "all":
+        steps.extend(["effectiveness", "observed-fp", "planets"])
 
-    build_catalogs = stage in ("all", "handoff")
-    mode = options.mode or cfg["bootstrap"].get("mode", "corrected")
-    if stage == "benchmark":
-        mode = "archived"
+    for step in steps:
+        args = [step, "--sample", sample, "--output-dir", str(out)]
+        if step == "stars":
+            args.extend(["--raw-dir", settings["raw_dir"]])
+        if settings["calibration_source"] == "archived":
+            args.append("--use-archived")
+        catalog_main(args)
 
-    cube = path("cube")
-    settings = dict(cfg, sample=sample, mode=mode, cube=str(cube))
+
+def read_kde_for_sample(kde_file, log_period, log_radius, stellar_hash):
+    if kde_file.suffix == ".npz":
+        with np.load(kde_file) as archive:
+            if ("stellar_ids_sha256" in archive and
+                    archive["stellar_ids_sha256"].item() != stellar_hash):
+                raise ValueError(f"{kde_file} was built for a different stellar catalog")
+    return read_summary(kde_file, log_period, log_radius)
+
+
+def reporting_bins(config):
+    # Out-of-grid bins would silently report only their overlap with the KDE grid.
+    bins = config["bins"]
+    for axis, edges in bins.items():
+        low, high = config["grid"][axis]
+        if len(edges) < 2 or min(edges) < low or max(edges) > high or np.any(np.diff(edges) <= 0):
+            raise ValueError(f"Invalid reporting edges for {axis}")
+    return bins
+
+
+def run_one(command, cfg, base, sample, options):
+    steps = WORKFLOWS[command]
+    creates_catalogs = "catalogs" in steps
+    mode = "archived" if command == "benchmark" else options.mode or cfg["bootstrap"].get("mode", "corrected")
+    settings = dict(cfg, sample=sample, mode=mode)
     inputs = {}
-    if stage not in ("handoff", "kde"):
-        inputs["cube"] = cube
-    if stage == "benchmark":
+
+    def path(name):
+        return resolve_path(name, cfg, base, sample, options)
+
+    if "occurrence" in steps:
+        inputs["cube"] = path("cube")
+    if command == "benchmark":
         inputs["archive"] = path("archive")
-    elif build_catalogs:
-        if not options.stellar_catalog:
+    elif command == "occurrence":
+        inputs["kde_input"] = path("kde_input")
+    elif command == "figure":
+        inputs["bins_input"] = path("bins_input")
+    elif "kde" in steps and not creates_catalogs:
+        inputs["catalog"] = path("catalog")
+
+    star_filename = f"dr25_stellar_supp_gaia_clean_B20_ruwe_{sample}.txt"
+    if options.stellar_catalog:
+        inputs["stellar_catalog"] = path("stellar_catalog")
+    elif "read stars" in steps and not creates_catalogs:
+        inputs["stellar_catalog"] = STELLAR_CATALOGS / star_filename
+
+    if creates_catalogs:
+        if "stellar_catalog" not in inputs:
             settings["raw_dir"] = str(path("raw_dir"))
         settings["calibration_source"] = "archived" if options.use_archived else "refit"
-    elif not options.kde_input:
-        inputs["catalog"] = path("catalog")
-    if options.kde_input:
-        inputs["kde_input"] = path("kde_input")
-    if options.stellar_catalog or stage in ("kde", "replay", "occurrence"):
-        inputs["stellar_catalog"] = (
-            path("stellar_catalog") if options.stellar_catalog else
-            STELLAR_CATALOGS / f"dr25_stellar_supp_gaia_clean_B20_ruwe_{sample}.txt"
-        )
-    if build_catalogs:
-        handoff_grid = dict(cfg["cube_grid"])
-        if isinstance(handoff_grid["insolation"], dict):
-            handoff_grid["insolation"] = handoff_grid["insolation"][sample]
-        settings["cube_grid"] = handoff_grid
-        settings["workers"] = options.workers if options.workers is not None else cfg["workers"]
+        settings["workers"] = cfg["workers"] if options.workers is None else options.workers
         if settings["workers"] < 1:
             raise ValueError("Expected a positive worker count")
+        grid = dict(cfg["cube_grid"])
+        if isinstance(grid["insolation"], dict):
+            grid["insolation"] = grid["insolation"][sample]
+        settings["cube_grid"] = grid
     settings.update({key: str(filename) for key, filename in inputs.items()})
 
-    manifest = run_manifest(stage, settings, inputs)
+    manifest = run_manifest(command, settings, inputs)
     run_id = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()[:12]
     out = path("run_dir") / cfg["name"] / sample / f"{mode}-{run_id}"
     out.mkdir(parents=True, exist_ok=True)
     print(out, flush=True)
 
-    if build_catalogs:
-        steps = ["vetting"]
-        if options.stellar_catalog:
-            copyfile(inputs["stellar_catalog"], out / f"dr25_stellar_supp_gaia_clean_B20_ruwe_{sample}.txt")
-        else:
-            steps.insert(0, "stars")
-        if stage == "all":
-            steps.extend(["effectiveness", "observed-fp", "planets"])
-        for step in steps:
-            command = [step, "--sample", sample, "--output-dir", str(out)]
-            if step == "stars":
-                command.extend(["--raw-dir", settings["raw_dir"]])
-            if options.use_archived:
-                command.append("--use-archived")
-            catalog_main(command)
-        write_handoff(out, sample, settings["cube_grid"], settings["workers"])
-
-    if stage in ("all", "kde", "replay", "occurrence"):
-        star_file = (out / f"dr25_stellar_supp_gaia_clean_B20_ruwe_{sample}.txt"
-                     if stage == "all" else inputs["stellar_catalog"])
-        stars = pd.read_csv(star_file, usecols=["kepid"])
-        stellar_hash = membership(stars)
-        manifest["stellar_ids_sha256"] = stellar_hash
-        if stage != "kde":
-            report = check_cube(cube, stars, cfg["grid"])
-            write_json(out / f"{sample}_completeness.json", report)
-
-    if stage in ("all", "kde", "replay", "benchmark", "occurrence"):
+    if "kde" in steps or "occurrence" in steps:
         log_period, log_radius = axes(cfg["grid"])
+    if "occurrence" in steps:
+        bins = reporting_bins(cfg)
 
-    if stage in ("all", "kde", "replay"):
-        catalog = out / f"dr25_{sample}_PCs_B20_ruwe.csv" if build_catalogs else inputs["catalog"]
-        candidate_ids = pd.read_csv(catalog, usecols=["kepid"]).kepid
-        if not candidate_ids.isin(stars.kepid).all():
-            raise ValueError(f"{catalog} contains candidates outside the selected stellar catalog")
-        mean_kde, std_kde, n_planets = make_planet_kde(
-            catalog, log_period, log_radius, cfg["candidate"], cfg["bootstrap"], mode)
-        np.savez(out / "kde.npz", log_period=log_period, log_radius=log_radius,
-                 mean=mean_kde, std=std_kde, stellar_ids_sha256=stellar_hash)
-        manifest["candidates"] = n_planets
+    bins_file = inputs.get("bins_input", out / "bins.csv")
+    for step in steps:
+        if step == "catalogs":
+            build_catalogs(command, out, sample, settings, inputs.get("stellar_catalog"))
+        elif step == "handoff":
+            write_handoff(out, sample, settings["cube_grid"], settings["workers"])
+        elif step == "read stars":
+            star_file = out / star_filename if creates_catalogs else inputs["stellar_catalog"]
+            stars = pd.read_csv(star_file, usecols=["kepid"])
+            stellar_hash = membership(stars)
+            manifest["stellar_ids_sha256"] = stellar_hash
+        elif step == "check cube":
+            report = check_cube(inputs["cube"], stars, cfg["grid"])
+            write_json(out / f"{sample}_completeness.json", report)
+        elif step == "kde":
+            catalog = out / f"dr25_{sample}_PCs_B20_ruwe.csv" if creates_catalogs else inputs["catalog"]
+            # The published CSVs kept the left-hand ID from the false-positive table join.
+            ids = pd.read_csv(catalog, usecols=lambda name: name in ("kepid", "kepid_x"))
+            candidate_ids = ids["kepid"] if "kepid" in ids else ids["kepid_x"]
+            if not candidate_ids.isin(stars.kepid).all():
+                raise ValueError(f"{catalog} contains candidates outside the selected stellar catalog")
+            mean_kde, std_kde, n_planets = make_planet_kde(
+                catalog, log_period, log_radius, cfg["candidate"], cfg["bootstrap"], mode)
+            np.savez(out / "kde.npz", log_period=log_period, log_radius=log_radius,
+                     mean=mean_kde, std=std_kde, stellar_ids_sha256=stellar_hash)
+            manifest["candidates"] = n_planets
+        elif step == "occurrence":
+            if command == "benchmark":
+                mean_kde, std_kde = read_summary(inputs["archive"], log_period, log_radius)
+            elif command == "occurrence":
+                mean_kde, std_kde = read_kde_for_sample(
+                    inputs["kde_input"], log_period, log_radius, stellar_hash)
+            summed_completeness = completeness(inputs["cube"], log_period, log_radius, sample)
+            table = bin_occurrence(mean_kde, std_kde, summed_completeness, log_period, log_radius, bins)
+            table.to_csv(bins_file, index=False)
+        elif step == "figure":
+            from matplotlib import pyplot as plt
 
-    if stage in ("all", "replay", "benchmark", "occurrence"):
-        # Interpolate summed completeness onto the same period-radius grid as the KDE.
-        summed_completeness = completeness(cube, log_period, log_radius, sample)
-        if stage == "benchmark":
-            mean_kde, std_kde = read_summary(inputs["archive"], log_period, log_radius)
-        elif stage == "occurrence":
-            kde_file = inputs["kde_input"]
-            if kde_file.suffix == ".npz":
-                with np.load(kde_file) as archive:
-                    if ("stellar_ids_sha256" in archive and
-                            archive["stellar_ids_sha256"].item() != stellar_hash):
-                        raise ValueError(f"{kde_file} was built for a different stellar catalog")
-            mean_kde, std_kde = read_summary(kde_file, log_period, log_radius)
-
-        # An out-of-grid bin would silently integrate only its intersection with the grid.
-        for axis, edges in cfg["bins"].items():
-            low, high = cfg["grid"][axis]
-            if len(edges) < 2 or min(edges) < low or max(edges) > high or np.any(np.diff(edges) <= 0):
-                raise ValueError(f"Invalid reporting edges for {axis}")
-        table = bin_occurrence(mean_kde, std_kde, summed_completeness,
-                               log_period, log_radius, cfg["bins"])
-        table.to_csv(out / "bins.csv", index=False)
-
-    if stage in ("all", "replay", "benchmark", "occurrence", "figure"):
-        # Use the saved table so a standalone figure is identical to the workflow figure.
-        figure = radius_figure(pd.read_csv(out / "bins.csv"), sample)
-        figure.savefig(out / "radius-valley.png", dpi=160)
-        plt.close(figure)
+            figure = radius_figure(pd.read_csv(bins_file), sample)
+            figure.savefig(out / "radius-valley.png", dpi=160)
+            plt.close(figure)
 
     manifest["outputs_sha256"] = {p.name: digest(p) for p in sorted(out.iterdir())
                                   if p.is_file() and p.name != "manifest.json"}
@@ -251,21 +281,24 @@ def run_manifest(stage, settings, inputs):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["all", "handoff", "benchmark", "kde", "occurrence", "figure", "replay"])
+    parser.add_argument("stage", choices=WORKFLOWS)
     parser.add_argument("--config", type=Path, default=ANALYSIS_CONFIG)
     parser.add_argument("--sample", nargs="+", choices=["F", "G", "K", "FGK"])
     parser.add_argument("--use-archived", action="store_true", help="Import paper calibrations in all or handoff")
     parser.add_argument("--mode", choices=["legacy", "corrected"])
     parser.add_argument("--workers", type=int, help="Worker count for a completeness handoff")
-    for opt in ("cube", "archive", "catalog", "raw-dir", "run-dir", "kde-input", "stellar-catalog"):
+    for opt in ("cube", "archive", "catalog", "raw-dir", "run-dir", "kde-input", "stellar-catalog", "bins-input"):
         parser.add_argument("--" + opt)
     args = parser.parse_args(argv)
     if args.stellar_catalog and args.stage in ("benchmark", "figure"):
         parser.error("--stellar-catalog applies to the rebuild stages")
-    if args.stage == "occurrence" and not args.kde_input:
-        parser.error("occurrence requires --kde-input")
-    if args.kde_input and args.stage != "occurrence":
-        parser.error("--kde-input applies to the occurrence stage")
+    for stage, option in (("occurrence", "kde_input"), ("figure", "bins_input")):
+        value = getattr(args, option)
+        flag = "--" + option.replace("_", "-")
+        if args.stage == stage and not value:
+            parser.error(f"{stage} requires {flag}")
+        if args.stage != stage and value:
+            parser.error(f"{flag} applies to the {stage} stage")
     cfg = json.loads(args.config.read_text())
     if args.stage in ("handoff", "all") and (
             "workers" not in cfg or "insolation" not in cfg["cube_grid"]):
